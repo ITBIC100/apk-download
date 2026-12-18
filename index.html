@@ -144,6 +144,24 @@ body{
     flex-direction:column;
     gap:12px;
 }
+.app-list-status{
+    padding:12px 14px;
+    border-radius:12px;
+    color:#666;
+    font-size:12px;
+    line-height:1.45;
+    text-align:center;
+}
+.app-list-status button{
+    margin-top:8px;
+    padding:7px 12px;
+    border:1px solid #ddd;
+    border-radius:8px;
+    background:#fff;
+    color:#444;
+    font:inherit;
+    cursor:pointer;
+}
 
 .app-card{
     min-height:64px;
@@ -294,50 +312,15 @@ body{
     </div>
 
     <!--
-        PENTING: link memakai path RELATIF (file ada di repo yang sama dengan index.html),
+        Daftar APK/RAR dimuat otomatis dari GitHub API. Link file tetap RELATIF
+        (file berada di repo yang sama dengan index.html),
         sehingga file diambil dari itbic100.github.io (satu domain dengan halaman ini).
         - Atribut "download" hanya berfungsi untuk link satu domain.
         - GitHub Pages mengirim APK dengan tipe application/vnd.android.package-archive,
           sehingga HP / WebView menyimpan file sebagai .apk (bukan .bin).
     -->
-    <div class="apps">
-
-        <a class="app-card glass"
-           href="apk%20sonas.rar"
-           download="apk sonas.rar"
-           data-kind="Arsip RAR">
-            <div class="app-icon">🐦</div>
-            <div class="app-info">
-                <div class="app-title">apk sonas.rar</div>
-                <div class="app-sub">Arsip RAR · klik untuk download</div>
-            </div>
-            <div class="dl-btn">↓</div>
-        </a>
-
-        <a class="app-card glass"
-           href="asc_try_1_1.0.apk"
-           download="asc_try_1_1.0.apk"
-           data-kind="APK Android">
-            <div class="app-icon">🐦</div>
-            <div class="app-info">
-                <div class="app-title">asc_try_1_1.0.apk</div>
-                <div class="app-sub">APK Android · klik untuk download</div>
-            </div>
-            <div class="dl-btn">↓</div>
-        </a>
-
-        <a class="app-card glass"
-           href="sonas%20v1.0.0_1_1.0.apk"
-           download="sonas v1.0.0_1_1.0.apk"
-           data-kind="APK Android">
-            <div class="app-icon">🐦</div>
-            <div class="app-info">
-                <div class="app-title">sonas v1.0.0_1_1.0.apk</div>
-                <div class="app-sub">APK Android · klik untuk download</div>
-            </div>
-            <div class="dl-btn">↓</div>
-        </a>
-
+    <div class="apps" id="apps" aria-label="File yang dapat diunduh">
+        <p class="app-list-status" role="status" aria-live="polite">Memuat daftar file...</p>
     </div>
 
     <a class="app-card glass footer-card"
@@ -451,6 +434,59 @@ function afterDoneHint(name){
         : 'Ekstrak file dengan aplikasi seperti ZArchiver.';
 }
 
+function createDownloadCard(file){
+    const isApk = /\.apk$/i.test(file.name);
+    const kind = isApk ? 'APK Android' : 'Arsip RAR';
+    const size = formatSize(file.size);
+    const card = document.createElement('a');
+    card.className = 'app-card glass';
+    card.href = encodeURIComponent(file.name);
+    card.download = file.name;
+    card.dataset.kind = kind;
+
+    const icon = document.createElement('div');
+    icon.className = 'app-icon';
+    icon.textContent = '🐦';
+
+    const info = document.createElement('div');
+    info.className = 'app-info';
+
+    const title = document.createElement('div');
+    title.className = 'app-title';
+    title.textContent = file.name;
+
+    const subtitle = document.createElement('div');
+    subtitle.className = 'app-sub';
+    subtitle.textContent = kind + (size ? ' · ' + size : '') + ' · klik untuk download';
+    info.append(title, subtitle);
+
+    const button = document.createElement('div');
+    button.className = 'dl-btn';
+    button.textContent = '↓';
+
+    card.append(icon, info, button);
+    card.addEventListener('click', event => {
+        const name = card.getAttribute('download');
+
+        if (isIOS && /\.apk$/i.test(name)){
+            event.preventDefault();
+            showToast('File APK hanya bisa dipasang di HP Android.', 5000);
+            return;
+        }
+
+        // In-app browsers must handle the file download themselves.
+        if (isInApp || !location.protocol.startsWith('http') || !window.fetch || !window.Blob){
+            showToast('Download dimulai. Tanda "Download selesai" akan muncul di bar notifikasi HP. ' + afterDoneHint(name), 8000);
+            return;
+        }
+
+        event.preventDefault();
+        askNotifyPermission();
+        downloadWithProgress(card);
+    });
+    return card;
+}
+
 /*
   Download dengan pemantauan progres:
   file diunduh oleh halaman (fetch), persentase ditampilkan di kartu,
@@ -542,47 +578,52 @@ async function downloadWithProgress(card){
     }
 }
 
-document.querySelectorAll('.apps .app-card').forEach(card => {
-    const kind = card.dataset.kind || 'File';
-    const sub  = card.querySelector('.app-sub');
-    const href = card.getAttribute('href');
-    const name = card.getAttribute('download') || href;
+async function loadDownloadCards(){
+    const apps = document.getElementById('apps');
+    apps.replaceChildren();
 
-    // Cek file ada atau tidak + tampilkan ukuran
-    if (location.protocol.startsWith('http')){
-        fetch(href, { method:'HEAD', cache:'no-store' })
-            .then(r => {
-                if (!r.ok){
-                    card.classList.add('missing');
-                    sub.textContent = kind + ' · file tidak ditemukan di server';
-                    return;
-                }
-                const size = formatSize(Number(r.headers.get('content-length')));
-                sub.textContent = kind + (size ? ' · ' + size : '') + ' · klik untuk download';
-            })
-            .catch(() => {});
+    try{
+        const response = await fetch(
+            'https://api.github.com/repos/ITBIC100/apk-download/contents/?ref=main',
+            { headers:{ Accept:'application/vnd.github+json' }, cache:'no-store' }
+        );
+        if (!response.ok) throw new Error('GitHub API menjawab ' + response.status);
+
+        const files = await response.json();
+        if (!Array.isArray(files)) throw new Error('Format daftar file tidak valid');
+
+        const downloads = files
+            .filter(file =>
+                file.type === 'file' &&
+                /\.(apk|rar)$/i.test(file.name)
+            )
+            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity:'base' }));
+
+        if (!downloads.length){
+            const empty = document.createElement('p');
+            empty.className = 'app-list-status';
+            empty.textContent = 'Belum ada file APK atau RAR di repository.';
+            apps.append(empty);
+            return;
+        }
+
+        apps.append(...downloads.map(createDownloadCard));
+    }catch(error){
+        console.error('Gagal memuat daftar file unduhan:', error);
+        const message = document.createElement('p');
+        message.className = 'app-list-status';
+        message.textContent = 'Daftar file gagal dimuat. Periksa koneksi, lalu coba lagi.';
+
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = 'Coba lagi';
+        retry.addEventListener('click', loadDownloadCards);
+        message.append(document.createElement('br'), retry);
+        apps.append(message);
     }
+}
 
-    card.addEventListener('click', e => {
-        if (isIOS && /\.apk$/i.test(href)){
-            e.preventDefault();
-            showToast('File APK hanya bisa dipasang di HP Android.', 5000);
-            return;
-        }
-
-        // Di dalam WebView / aplikasi (Stock Count, WhatsApp, dll.) file hasil unduhan halaman
-        // tidak bisa disimpan, jadi biarkan Android yang mengunduh. Notifikasi selesai
-        // akan muncul di bar notifikasi HP dari Android sendiri.
-        if (isInApp || !location.protocol.startsWith('http') || !window.fetch || !window.Blob){
-            showToast('Download dimulai. Tanda "Download selesai" akan muncul di bar notifikasi HP. ' + afterDoneHint(name), 8000);
-            return;
-        }
-
-        e.preventDefault();
-        askNotifyPermission();
-        downloadWithProgress(card);
-    });
-});
+loadDownloadCards();
 </script>
 
 </body>
